@@ -31,7 +31,7 @@ struct BatteryTelemetry: Equatable {
     var isCharged: Bool = false
     var batteryInstalled: Bool = false
     var timeRemainingMinutes: Int? = nil
-    var statusText: String = "Membaca baterai..."
+    var statusText: String = "正在读取电池..."
 
     var hasCapacityAnomaly: Bool {
         batteryInstalled && maxCapacity == 0
@@ -92,7 +92,7 @@ final class AcerBatteryDriverClient: @unchecked Sendable {
         if len > 0 {
             result.rawStatusHex = bytes.prefix(len).map { String(format: "%02X", $0) }.joined(separator: " ")
         } else {
-            result.rawStatusHex = "(kosong)"
+            result.rawStatusHex = "(空)"
         }
 
         if len >= 5 && response.acpiReturn == UInt32(bitPattern: KERN_SUCCESS) {
@@ -112,18 +112,18 @@ final class AcerBatteryDriverClient: @unchecked Sendable {
 
         if !result.protocolMatched {
             result.errorMessage = String(
-                format: "Versi kext tidak cocok (terdeteksi 0x%04X, butuh v1.1.0 / 0x%04X). Perbarui AcerBatteryLimit.kext di EFI lalu reboot.",
+                format: "Kext 版本不匹配（检测到 0x%04X，需要 0x%04X / v1.1.0）。请更新 EFI 中的 AcerBatteryLimit.kext 并重启。",
                 result.protocolVersion,
                 UInt16(ACER_BATTERY_PROTO_VER)
             )
         } else if !result.wmidFound {
-            result.errorMessage = "Device ACPI WMID (WMBE) tidak ditemukan."
+            result.errorMessage = "未找到 ACPI WMID (WMBE) 设备。"
         } else if response.acpiReturn != UInt32(bitPattern: KERN_SUCCESS) {
-            result.errorMessage = String(format: "Evaluasi ACPI WMBE(0x14) gagal: 0x%08x", response.acpiReturn)
+            result.errorMessage = String(format: "ACPI WMBE(0x14) 求值失败：0x%08x", response.acpiReturn)
         } else if result.firmwareReturn != 0 {
-            result.errorMessage = String(format: "Firmware mengembalikan error uReturn=0x%02X", result.firmwareReturn)
+            result.errorMessage = String(format: "固件返回错误 uReturn=0x%02X", result.firmwareReturn)
         } else if result.calibrationEnabled {
-            result.errorMessage = "Calibration Mode sedang aktif di EC — toggle 80% dikunci demi keamanan."
+            result.errorMessage = "EC 校准模式激活中 — 为安全起见已锁定 80% 开关。"
         }
 
         return result
@@ -137,7 +137,7 @@ final class AcerBatteryDriverClient: @unchecked Sendable {
             var result = DriverStatus()
             result.driverConnected = false
             result.rawSetHex = previousSetHex
-            result.errorMessage = "Driver AcerBatteryLimit.kext v1.1.0 belum aktif di sistem."
+            result.errorMessage = "AcerBatteryLimit.kext v1.1.0 驱动未在系统中激活。"
             return result
         }
 
@@ -160,7 +160,7 @@ final class AcerBatteryDriverClient: @unchecked Sendable {
             var result = DriverStatus()
             result.driverConnected = false
             result.rawSetHex = previousSetHex
-            result.errorMessage = String(format: "Gagal membaca status driver (0x%08x).", kr)
+            result.errorMessage = String(format: "读取驱动状态失败 (0x%08x)。", kr)
             return result
         }
 
@@ -175,7 +175,7 @@ final class AcerBatteryDriverClient: @unchecked Sendable {
             var st = DriverStatus()
             st.driverConnected = false
             st.rawSetHex = previousSetHex
-            st.errorMessage = "Driver AcerBatteryLimit.kext v1.1.0 belum aktif di sistem."
+            st.errorMessage = "AcerBatteryLimit.kext v1.1.0 驱动未在系统中激活。"
             return (st, false)
         }
 
@@ -201,7 +201,7 @@ final class AcerBatteryDriverClient: @unchecked Sendable {
             var st = DriverStatus()
             st.driverConnected = false
             st.rawSetHex = previousSetHex
-            st.errorMessage = String(format: "Gagal mengirim perintah ke driver (0x%08x). Pastikan kext sudah v1.1.0.", kr)
+            st.errorMessage = String(format: "向驱动发送命令失败 (0x%08x)。请确认 kext 版本为 v1.1.0。", kr)
             return (st, false)
         }
 
@@ -209,13 +209,13 @@ final class AcerBatteryDriverClient: @unchecked Sendable {
         let setLen = min(Int(response.rawLen), setBytes.count)
         let setHex: String
         if response.skippedNoOp != 0 {
-            setHex = "(no-op · sudah sesuai)"
+            setHex = "(无操作 · 已是所需状态)"
         } else if response.cooldownBlocked != 0 {
             setHex = previousSetHex
         } else if setLen > 0 {
             setHex = setBytes.prefix(setLen).map { String(format: "%02X", $0) }.joined(separator: " ")
         } else {
-            setHex = "(kosong)"
+            setHex = "(空)"
         }
 
         /* Use postStatus directly from kext (zero redundant WMBE 0x14 call) */
@@ -229,10 +229,10 @@ final class AcerBatteryDriverClient: @unchecked Sendable {
             && (response.firmwareReturn == 0)
 
         if response.cooldownBlocked != 0 {
-            status.errorMessage = "Tunggu 3 detik sebelum mengubah mode lagi (proteksi anti-spam EC)."
+            status.errorMessage = "请等待 3 秒后再切换模式（EC 防刷写保护）。"
         } else if !ok && status.errorMessage == nil {
             status.errorMessage = String(
-                format: "Perintah WMBE(0x15) gagal (acpi=0x%08x, uReturn=0x%02X).",
+                format: "WMBE(0x15) 命令失败 (acpi=0x%08x, uReturn=0x%02X)。",
                 response.acpiReturn,
                 response.firmwareReturn
             )
@@ -307,19 +307,19 @@ enum BatteryReader {
         }
 
         if info.hasCapacityAnomaly {
-            info.statusText = "Kapasitas EC terbaca 0 mAh"
+            info.statusText = "EC 容量读取为 0 mAh"
         } else if !info.batteryInstalled {
-            info.statusText = "Baterai tidak terdeteksi"
+            info.statusText = "未检测到电池"
         } else if info.isCharging {
-            info.statusText = "Sedang mengisi daya"
+            info.statusText = "正在充电"
         } else if info.isPluggedIn {
             if info.isCharged || (info.percentage ?? 0) >= 99 {
-                info.statusText = "Tersambung AC · Penuh"
+                info.statusText = "已接电源 · 已充满"
             } else {
-                info.statusText = "Tersambung AC · Tidak mengisi"
+                info.statusText = "已接电源 · 未充电"
             }
         } else {
-            info.statusText = "Menggunakan baterai"
+            info.statusText = "正在使用电池"
         }
 
         return info

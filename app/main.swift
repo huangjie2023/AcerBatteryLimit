@@ -75,7 +75,7 @@ final class BatteryViewModel: ObservableObject {
         guard canToggle else { return }
         if enable && battery.hasCapacityAnomaly {
             // Circuit breaker: refuse to enable while EC MaxCapacity == 0
-            driver.errorMessage = "Diblokir demi keamanan: MaxCapacity terbaca 0 mAh."
+            driver.errorMessage = "安全拦截：MaxCapacity 读取为 0 mAh，已拒绝开启。"
             return
         }
         if enable, let pct = battery.percentage, pct > 80 {
@@ -196,9 +196,9 @@ struct BatteryPopoverView: View {
             // Header
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Acer Battery Limit")
+                    Text("Acer 电池养护")
                         .font(.headline)
-                    Text("Nitro 5 · WMI v1.1.0 (Safety-First)")
+                    Text("Acer 笔记本 · WMI v1.1.0（安全优先）")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -208,8 +208,8 @@ struct BatteryPopoverView: View {
                         .fill(vm.driver.driverConnected && vm.driver.protocolMatched ? Color.green : Color.orange)
                         .frame(width: 7, height: 7)
                     Text(vm.driver.driverConnected
-                         ? (vm.driver.protocolMatched ? "Driver Aktif" : "Versi Lama")
-                         : "Belum Aktif")
+                         ? (vm.driver.protocolMatched ? "驱动正常" : "版本过旧")
+                         : "未激活")
                         .font(.caption2.weight(.medium))
                 }
                 .padding(.horizontal, 8)
@@ -233,11 +233,11 @@ struct BatteryPopoverView: View {
                         if let mins = vm.battery.timeRemainingMinutes {
                             let h = mins / 60
                             let m = mins % 60
-                            Text(h > 0 ? "Estimasi \(h)j \(m)m" : "Estimasi \(m) menit")
+                            Text(h > 0 ? "预计 \(h)小时\(m)分" : "预计 \(m) 分钟")
                                 .font(.caption2)
                                 .foregroundColor(.secondary)
                         } else if vm.driver.driverConnected && vm.driver.enabled && vm.battery.isPluggedIn && !vm.battery.isCharging && vm.battery.percentage != nil {
-                            Text("Dilindungi di batas 80%")
+                            Text("已在 80% 上限受保护")
                                 .font(.caption2)
                                 .foregroundColor(.green)
                         }
@@ -262,7 +262,7 @@ struct BatteryPopoverView: View {
 
                 // Live EC telemetry strip
                 HStack {
-                    Text("Kapasitas: \(vm.battery.currentCapacity)/\(vm.battery.maxCapacity) mAh")
+                    Text("容量：\(vm.battery.currentCapacity)/\(vm.battery.maxCapacity) mAh")
                     Spacer()
                     Text("\(voltageString) · \(amperageString)")
                 }
@@ -279,7 +279,7 @@ struct BatteryPopoverView: View {
                     Image(systemName: "exclamationmark.octagon.fill")
                         .foregroundColor(.orange)
                         .font(.caption)
-                    Text("Peringatan: MaxCapacity terbaca 0 mAh di EC. Aktivasi 80% dikunci demi keamanan; matikan ke OFF bila masih aktif.")
+                    Text("警告：EC 读取到 MaxCapacity 为 0 mAh。为安全起见已锁定 80% 开启；如仍处于开启状态请关闭。")
                         .font(.caption2)
                         .foregroundColor(.primary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -294,23 +294,23 @@ struct BatteryPopoverView: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Batas Pengisian 80%")
+                        Text("80% 充电上限")
                             .font(.subheadline.weight(.semibold))
                         if vm.isBusy {
-                            Text("Mengirim perintah ke EC (jeda aman 250ms)...")
+                            Text("正在向 EC 发送指令（安全间隔 250 毫秒）...")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         } else if vm.cooldownRemaining > 0 {
-                            Text("Jeda pengaman EC: \(vm.cooldownRemaining) dtk...")
+                            Text("EC 安全间隔：\(vm.cooldownRemaining) 秒...")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         } else {
                             Text(
                                 vm.driver.driverConnected && vm.driver.protocolMatched
                                 ? (vm.driver.enabled
-                                   ? "Mode Awet aktif — berhenti cas di 80%"
-                                   : "Mode Normal — isi penuh hingga 100%")
-                                : "Pasang AcerBatteryLimit.kext v1.1.0 di OpenCore"
+                                   ? "养护模式已开启 — 充至 80% 停止"
+                                   : "普通模式 — 充满至 100%")
+                                : "请在 OpenCore 中安装 AcerBatteryLimit.kext v1.1.0"
                             )
                             .font(.caption)
                             .foregroundColor(.secondary)
@@ -329,16 +329,16 @@ struct BatteryPopoverView: View {
                 // Inline confirmation when battery > 80%
                 if vm.pendingHighBatteryConfirm {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("Baterai saat ini di atas 80% (\(vm.battery.percentage ?? 0)%). Disarankan aktifkan saat baterai ≤ 80% agar pengisian langsung terpantau berhenti di 80%.")
+                        Text("当前电量高于 80%（\(vm.battery.percentage ?? 0)%）。建议在电量 ≤ 80% 时开启，以便立即观察充电停在 80%。")
                             .font(.caption2)
                             .foregroundColor(.primary)
                             .fixedSize(horizontal: false, vertical: true)
                         HStack(spacing: 8) {
-                            Button("Batal") {
+                            Button("取消") {
                                 vm.cancelHighBatteryEnable()
                             }
                             .controlSize(.small)
-                            Button("Tetap Aktifkan") {
+                            Button("仍然开启") {
                                 vm.confirmHighBatteryEnable()
                             }
                             .controlSize(.small)
@@ -376,24 +376,24 @@ struct BatteryPopoverView: View {
                 get: { vm.launchAtLogin },
                 set: { vm.toggleLaunchAtLogin($0) }
             )) {
-                Text("Buka otomatis saat Login (hanya pantau, tanpa auto-tulis EC)")
+                Text("登录时自动启动（仅监控，不自动写入 EC）")
                     .font(.caption2)
             }
             .toggleStyle(.checkbox)
             .padding(.horizontal, 2)
 
             // Diagnostics disclosure
-            DisclosureGroup("Info Teknis WMI & EC", isExpanded: $vm.showDiagnostics) {
+            DisclosureGroup("WMI 与 EC 技术信息", isExpanded: $vm.showDiagnostics) {
                 VStack(alignment: .leading, spacing: 4) {
-                    diagRow("Protokol Kext", String(format: "0x%04X", vm.driver.protocolVersion))
-                    diagRow("ACPI WMID", vm.driver.wmidFound ? "Terdeteksi (WMBE)" : "Tidak ditemukan")
-                    diagRow("Health Supported", vm.driver.supported ? "Ya" : "Tidak / Belum terbaca")
-                    diagRow("Health Mode (80%)", vm.driver.enabled ? "Aktif" : "Nonaktif")
-                    diagRow("Calibration Mode", vm.driver.calibrationEnabled ? "Aktif" : "Nonaktif")
+                    diagRow("Kext 协议", String(format: "0x%04X", vm.driver.protocolVersion))
+                    diagRow("ACPI WMID", vm.driver.wmidFound ? "已检测到 (WMBE)" : "未找到")
+                    diagRow("健康模式支持", vm.driver.supported ? "是" : "不支持 / 未读取")
+                    diagRow("Health Mode (80%)", vm.driver.enabled ? "开启" : "关闭")
+                    diagRow("Calibration Mode", vm.driver.calibrationEnabled ? "开启" : "关闭")
                     diagRow("Raw BEGB (0x14)", vm.driver.rawStatusHex)
                     diagRow("Raw BESB (0x15)", vm.driver.rawSetHex)
                     diagRow("Firmware uReturn", String(format: "0x%02X", vm.driver.firmwareReturn))
-                    diagRow("Design / Max Cap", "\(vm.battery.designCapacity) / \(vm.battery.maxCapacity) mAh")
+                    diagRow("设计 / 最大容量", "\(vm.battery.designCapacity) / \(vm.battery.maxCapacity) mAh")
                 }
                 .padding(.top, 4)
             }
@@ -407,7 +407,7 @@ struct BatteryPopoverView: View {
                 Button {
                     vm.refreshAll()
                 } label: {
-                    Label("Refresh", systemImage: "arrow.clockwise")
+                    Label("刷新", systemImage: "arrow.clockwise")
                         .font(.caption)
                 }
                 .buttonStyle(.borderless)
@@ -418,7 +418,7 @@ struct BatteryPopoverView: View {
                 Button {
                     NSApp.terminate(nil)
                 } label: {
-                    Text("Keluar")
+                    Text("退出")
                         .font(.caption)
                         .foregroundColor(.secondary)
                 }
@@ -505,7 +505,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             suffix = ""
         }
 
-        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Acer Battery Limit") {
+        if let img = NSImage(systemSymbolName: symbolName, accessibilityDescription: "Acer 电池养护") {
             img.isTemplate = true
             button.image = img
             button.imagePosition = .imageLeading
@@ -515,9 +515,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let pctText = viewModel.battery.percentage.map { "\($0)%" } ?? "—"
         button.toolTip = viewModel.driver.driverConnected
             ? (viewModel.driver.enabled
-               ? "Acer Battery Limit: Aktif (80%) · Baterai \(pctText)"
-               : "Acer Battery Limit: Nonaktif (100%) · Baterai \(pctText)")
-            : "Acer Battery Limit: Driver belum aktif"
+               ? "Acer 电池养护：已开启 (80%) · 电量 \(pctText)"
+               : "Acer 电池养护：已关闭 (100%) · 电量 \(pctText)")
+            : "Acer 电池养护：驱动未激活"
     }
 
     @objc private func togglePopover(_ sender: Any?) {
