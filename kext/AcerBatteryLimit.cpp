@@ -345,6 +345,112 @@ IOReturn AcerBatteryLimit::setHealthMode(bool enable, AcerBatterySetResponse *ou
 }
 
 /* -------------------------------------------------------------------------- */
+/* Diagnostic force-set (bypasses the supported gate, keeps all safety rails)  */
+/* -------------------------------------------------------------------------- */
+IOReturn AcerBatteryLimit::forceSetHealthMode(uint32_t magic, bool enable,
+                                              AcerBatterySetResponse *outResp) {
+    if (!outResp) {
+        return kIOReturnBadArgument;
+    }
+    memset(outResp, 0, sizeof(*outResp));
+
+    /* Magic gate: refuse unless explicitly acknowledged by the diagnostic tool. */
+    if (magic != ACER_FORCE_MAGIC) {
+        outResp->acpiReturn = static_cast<uint32_t>(kIOReturnUnsupported);
+        outResp->firmwareReturn = 0xFD;
+        return kIOReturnSuccess;
+    }
+
+    IOLockLock(fLock);
+    IOACPIPlatformDevice *dev = ensureWMIDDeviceLocked();
+    if (!dev) {
+        outResp->acpiReturn = static_cast<uint32_t>(kIOReturnNotFound);
+        outResp->firmwareReturn = 0xFF;
+        outResp->postStatus.protocolVersion = ACER_BATTERY_PROTO_VER;
+        outResp->postStatus.acpiReturn = static_cast<uint32_t>(kIOReturnNotFound);
+        outResp->postStatus.firmwareReturn = 0xFF;
+        IOLockUnlock(fLock);
+        return kIOReturnSuccess;
+    }
+    outResp->wmidFound = 1;
+
+    /* Keep the 3s anti-spam cooldown. */
+    uint64_t nowNs = getCurrentMonotonicNs();
+    if (fLastSetTimeNs != 0 && (nowNs - fLastSetTimeNs) < kMinSetCooldownNs) {
+        outResp->cooldownBlocked = 1;
+        outResp->acpiReturn = static_cast<uint32_t>(kIOReturnBusy);
+        outResp->firmwareReturn = 0x00;
+        queryStatusLocked(&outResp->postStatus);
+        IOLockUnlock(fLock);
+        return kIOReturnSuccess;
+    }
+
+    /*
+     * Read pre-state. We deliberately IGNORE preStatus.supported here (that is
+     * the whole point of this diagnostic). We STILL refuse if calibration is
+     * active, because calibration runs a full charge/discharge cycle.
+     */
+    AcerBatteryStatusResponse preStatus;
+    queryStatusLocked(&preStatus);
+    if (preStatus.acpiReturn != static_cast<uint32_t>(kIOReturnSuccess)) {
+        outResp->acpiReturn = preStatus.acpiReturn;
+        outResp->firmwareReturn = preStatus.firmwareReturn;
+        outResp->postStatus = preStatus;
+        IOLockUnlock(fLock);
+        return kIOReturnSuccess;
+    }
+    if (preStatus.calibrationEnabled) {
+        outResp->acpiReturn = static_cast<uint32_t>(kIOReturnUnsupported);
+        outResp->firmwareReturn = 0xFE;
+        outResp->postStatus = preStatus;
+        IOLockUnlock(fLock);
+        return kIOReturnSuccess;
+    }
+
+    /* Skip no-op short-circuit too: we want to observe a real WMBE(0x15) write. */
+
+    IOSleep(100);
+    uint8_t inBuf[8] = {
+        ACER_BATTERY_NO_PRIMARY,
+        ACER_HEALTH_FUNC_LIMIT_80,
+        static_cast<uint8_t>(enable ? 0x01 : 0x00),
+        0x00, 0x00, 0x00, 0x00, 0x00
+    };
+
+    fLastSetTimeNs = nowNs;
+    IOReturn ret = evaluateWMBE(ACER_WMBE_METHOD_SET_HEALTH_MODE,
+                                inBuf, sizeof(inBuf),
+                                outResp->rawBytes, sizeof(outResp->rawBytes), &outResp->rawLen);
+    outResp->acpiReturn = static_cast<uint32_t>(ret);
+
+    if (ret == kIOReturnSuccess && outResp->rawLen >= 1) {
+        outResp->firmwareReturn = outResp->rawBytes[0];
+        LOG("ForceSetHealthMode(%u): len=%u raw=%02x %02x %02x %02x (uReturn=%u)",
+            enable ? 1 : 0, outResp->rawLen,
+            outResp->rawBytes[0], outResp->rawBytes[1], outResp->rawBytes[2], outResp->rawBytes[3],
+            outResp->firmwareReturn);
+    } else {
+        outResp->firmwareReturn = 0xFF;
+        LOG("ForceSetHealthMode(%u) failed: 0x%x (len=%u)", enable ? 1 : 0, ret, outResp->rawLen);
+    }
+
+    if (outResp->rawLen > 0) {
+        uint32_t len = (outResp->rawLen <= sizeof(outResp->rawBytes)) ? outResp->rawLen : sizeof(outResp->rawBytes);
+        OSData *rawData = OSData::withBytes(outResp->rawBytes, len);
+        if (rawData) {
+            setProperty("LastForceSetRaw", rawData);
+            rawData->release();
+        }
+    }
+
+    IOSleep(kPostSetSettleMs);
+    queryStatusLocked(&outResp->postStatus);
+
+    IOLockUnlock(fLock);
+    return kIOReturnSuccess;
+}
+
+/* -------------------------------------------------------------------------- */
 /* AcerBatteryLimitUserClient (IOUserClient)                                  */
 /* -------------------------------------------------------------------------- */
 
@@ -364,6 +470,14 @@ const IOExternalMethodDispatch AcerBatteryLimitUserClient::sMethods[kAcerBattery
         reinterpret_cast<IOExternalMethodAction>(&AcerBatteryLimitUserClient::sSetHealthMode),
         0,
         sizeof(AcerBatterySetRequest),
+        0,
+        sizeof(AcerBatterySetResponse)
+    },
+    /* [2] kAcerBatteryMethodForceSetHealth (diagnostic) */
+    {
+        reinterpret_cast<IOExternalMethodAction>(&AcerBatteryLimitUserClient::sForceSetHealth),
+        0,
+        sizeof(AcerBatteryForceRequest),
         0,
         sizeof(AcerBatterySetResponse)
     }
@@ -453,6 +567,25 @@ IOReturn AcerBatteryLimitUserClient::sSetHealthMode(AcerBatteryLimitUserClient *
     const AcerBatterySetRequest *req = static_cast<const AcerBatterySetRequest *>(args->structureInput);
     AcerBatterySetResponse *out = static_cast<AcerBatterySetResponse *>(args->structureOutput);
     IOReturn ret = target->fOwner->setHealthMode(req->enable != 0, out);
+    args->structureOutputSize = sizeof(AcerBatterySetResponse);
+    return ret;
+}
+
+IOReturn AcerBatteryLimitUserClient::sForceSetHealth(AcerBatteryLimitUserClient *target,
+                                                     void *reference,
+                                                     IOExternalMethodArguments *args) {
+    (void)reference;
+    if (!target || !target->fOwner || !args || !args->structureInput || !args->structureOutput) {
+        return kIOReturnBadArgument;
+    }
+    if (args->structureInputSize < sizeof(AcerBatteryForceRequest) ||
+        args->structureOutputSize < sizeof(AcerBatterySetResponse)) {
+        return kIOReturnBadArgument;
+    }
+
+    const AcerBatteryForceRequest *req = static_cast<const AcerBatteryForceRequest *>(args->structureInput);
+    AcerBatterySetResponse *out = static_cast<AcerBatterySetResponse *>(args->structureOutput);
+    IOReturn ret = target->fOwner->forceSetHealthMode(req->magic, req->enable != 0, out);
     args->structureOutputSize = sizeof(AcerBatterySetResponse);
     return ret;
 }

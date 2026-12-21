@@ -35,6 +35,7 @@ public:
 
     IOReturn queryHealthStatus(AcerBatteryStatusResponse *outResp);
     IOReturn setHealthMode(bool enable, AcerBatterySetResponse *outResp);
+    IOReturn forceSetHealthMode(uint32_t magic, bool enable, AcerBatterySetResponse *outResp);
 };
 
 class AcerBatteryLimitUserClient : public IOUserClient {
@@ -52,6 +53,9 @@ private:
     static IOReturn sSetHealthMode(AcerBatteryLimitUserClient *target,
                                    void *reference,
                                    IOExternalMethodArguments *args);
+    static IOReturn sForceSetHealth(AcerBatteryLimitUserClient *target,
+                                    void *reference,
+                                    IOExternalMethodArguments *args);
 
 public:
     virtual bool initWithTask(task_t owningTask,

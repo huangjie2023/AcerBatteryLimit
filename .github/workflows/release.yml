@@ -53,14 +53,18 @@ jobs:
           set -euo pipefail
           KEXT_BIN="build/AcerBatteryLimit.kext/Contents/MacOS/AcerBatteryLimit"
           APP_BIN="build/AcerBatteryLimit.app/Contents/MacOS/AcerBatteryLimit"
+          TOOL_BIN="build/AcerBatteryForceTool"
 
           KEXT_INFO="$(file "$KEXT_BIN")"
           APP_INFO="$(file "$APP_BIN")"
+          TOOL_INFO="$(file "$TOOL_BIN")"
           echo "$KEXT_INFO"
           echo "$APP_INFO"
+          echo "$TOOL_INFO"
 
           echo "$KEXT_INFO" | grep -q "Mach-O 64-bit kext bundle x86_64"
           echo "$APP_INFO" | grep -q "Mach-O 64-bit executable x86_64"
+          echo "$TOOL_INFO" | grep -q "Mach-O 64-bit executable x86_64"
 
           plutil -lint \
             build/AcerBatteryLimit.kext/Contents/Info.plist \
@@ -96,6 +100,7 @@ jobs:
           mkdir -p "$STAGE_DIR"
           cp -R build/AcerBatteryLimit.kext "$STAGE_DIR/"
           cp -R build/AcerBatteryLimit.app "$STAGE_DIR/"
+          cp build/AcerBatteryForceTool "$STAGE_DIR/"
           cp README.md LICENSE "$STAGE_DIR/"
 
           ditto -c -k --norsrc --keepParent "$STAGE_DIR" "dist/${ZIP_NAME}"
@@ -115,8 +120,9 @@ jobs:
           - **Commit:** \`${SHORT_SHA}\` — ${COMMIT_MSG}
           - **Arsitektur:** \`x86_64\` (Hackintosh macOS)
           - **Isi Paket (\`${ZIP_NAME}\`):**
-            - \`AcerBatteryLimit.kext\` (v${BUNDLE_VER}) — salin ke \`EFI/OC/Kexts/\` dan daftarkan di \`config.plist\`
+            - \`AcerBatteryLimit.kext\` (v${BUNDLE_VER}, force-diagnostic build) — salin ke \`EFI/OC/Kexts/\` dan daftarkan di \`config.plist\`
             - \`AcerBatteryLimit.app\` (v${BUNDLE_VER}) — salin ke \`/Applications/\`
+            - \`AcerBatteryForceTool\` — alat diagnostik: \`sudo AcerBatteryForceTool status|enable|disable\`
           - **SHA-256:** \`${SHA256_VAL}\`
 
           > Lihat panduan lengkap pemasangan & keamanan di [README.md](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/README.md).

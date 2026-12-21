@@ -11,7 +11,8 @@
 enum AcerBatteryUserClientMethod {
     kAcerBatteryMethodGetStatus      = 0,
     kAcerBatteryMethodSetHealthMode  = 1,
-    kAcerBatteryMethodCount          = 2
+    kAcerBatteryMethodForceSetHealth = 2, /* diagnostic: bypass supported gate */
+    kAcerBatteryMethodCount          = 3
 };
 
 /*
@@ -55,6 +56,19 @@ typedef struct __attribute__((packed)) {
     uint8_t enable;              /* 1 = enable 80% limit, 0 = disable (100%) */
     uint8_t reserved[3];
 } AcerBatterySetRequest;
+
+/*
+ * Diagnostic force-set request. The magic must equal ACER_FORCE_MAGIC or the
+ * kext refuses without touching hardware. This exists solely to determine
+ * whether a firmware reporting functionList==0 actually rejects WMBE(0x15).
+ * Calibration mode (function 0x02) is NEVER called.
+ */
+#define ACER_FORCE_MAGIC 0xAC5EF0CEU
+typedef struct __attribute__((packed)) {
+    uint32_t magic;              /* must be ACER_FORCE_MAGIC */
+    uint8_t  enable;             /* 1 = enable 80% limit, 0 = disable */
+    uint8_t  reserved[3];
+} AcerBatteryForceRequest;
 
 typedef struct __attribute__((packed)) {
     uint32_t acpiReturn;         /* IOReturn from WMBE(0x15) */
