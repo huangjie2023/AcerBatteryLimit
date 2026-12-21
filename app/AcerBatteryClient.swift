@@ -240,6 +240,87 @@ final class AcerBatteryDriverClient: @unchecked Sendable {
 
         return (status, ok)
     }
+
+    /*
+     * Force write via selector 2. This bypasses the firmware "supported" gate,
+     * which this machine (SF514-54GT with an aftermarket battery) reports as a
+     * false negative: functionList == 0 yet WMBE(0x15) is accepted and flips
+     * the real health-mode status byte. The kext still enforces cooldown and
+     * refuses calibration mode, so the hardware safety invariants are intact.
+     */
+    func forceSetHealthMode(enable: Bool, previousSetHex: String = "—") -> (DriverStatus, Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+
+        if !connectLocked() {
+            var st = DriverStatus()
+            st.driverConnected = false
+            st.rawSetHex = previousSetHex
+            st.errorMessage = "AcerBatteryLimit.kext v1.1.0 驱动未在系统中激活。"
+            return (st, false)
+        }
+
+        var request = AcerBatteryForceRequest()
+        request.magic = ACER_FORCE_MAGIC
+        request.enable = enable ? 1 : 0
+        var response = AcerBatterySetResponse()
+        var outSize = MemoryLayout<AcerBatterySetResponse>.size
+
+        let kr = IOConnectCallStructMethod(
+            connection,
+            UInt32(kAcerBatteryMethodForceSetHealth.rawValue),
+            &request,
+            MemoryLayout<AcerBatteryForceRequest>.size,
+            &response,
+            &outSize
+        )
+
+        if kr != KERN_SUCCESS {
+            if connection != 0 {
+                IOServiceClose(connection)
+                connection = 0
+            }
+            var st = DriverStatus()
+            st.driverConnected = false
+            st.rawSetHex = previousSetHex
+            st.errorMessage = String(format: "向驱动发送强制写入命令失败 (0x%08x)。请确认 kext 为 v1.1.0-force。", kr)
+            return (st, false)
+        }
+
+        let setBytes = withUnsafeBytes(of: response.rawBytes) { Array($0) }
+        let setLen = min(Int(response.rawLen), setBytes.count)
+        let setHex: String
+        if response.skippedNoOp != 0 {
+            setHex = "(无操作 · 已是所需状态)"
+        } else if response.cooldownBlocked != 0 {
+            setHex = previousSetHex
+        } else if setLen > 0 {
+            setHex = setBytes.prefix(setLen).map { String(format: "%02X", $0) }.joined(separator: " ")
+        } else {
+            setHex = "(空)"
+        }
+
+        var status = decodeStatus(response.postStatus, previousSetHex: setHex)
+        status.skippedNoOp = response.skippedNoOp != 0
+        status.cooldownBlocked = response.cooldownBlocked != 0
+
+        let ok = (response.wmidFound != 0)
+            && (response.cooldownBlocked == 0)
+            && (response.acpiReturn == UInt32(bitPattern: KERN_SUCCESS))
+            && (response.firmwareReturn == 0)
+
+        if response.cooldownBlocked != 0 {
+            status.errorMessage = "请等待 3 秒后再切换模式（EC 防刷写保护）。"
+        } else if !ok && status.errorMessage == nil {
+            status.errorMessage = String(
+                format: "WMBE(0x15) 强制写入失败 (acpi=0x%08x, uReturn=0x%02X)。",
+                response.acpiReturn,
+                response.firmwareReturn
+            )
+        }
+
+        return (status, ok)
+    }
 }
 
 enum BatteryReader {

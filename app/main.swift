@@ -24,11 +24,19 @@ final class BatteryViewModel: ObservableObject {
             .appendingPathComponent("Library/LaunchAgents/com.tomisaputra.AcerBatteryLimit.plist")
     }
 
+    /*
+     * This machine reports a false-negative capability bit (functionList ==
+     * 0) yet accepts WMBE(0x15) and flips the real status byte — verified by
+     * the force-write diagnostic. So we do not gate the toggle on the
+     * "supported" capability bit. Real safety invariants (protocol match,
+     * WMID present, firmware returning success, no calibration mode, no
+     * capacity anomaly, cooldown) still apply. Writes go through selector 2.
+     */
     var canToggle: Bool {
         driver.driverConnected
             && driver.protocolMatched
             && driver.wmidFound
-            && driver.supported
+            && driver.firmwareReturn == 0
             && !driver.calibrationEnabled
             && !isBusy
             && cooldownRemaining == 0
@@ -102,7 +110,7 @@ final class BatteryViewModel: ObservableObject {
         let driverClient = self.client
 
         workQueue.async { [weak self] in
-            let (updated, _) = driverClient.setHealthMode(enable: enable, previousSetHex: prevSet)
+            let (updated, _) = driverClient.forceSetHealthMode(enable: enable, previousSetHex: prevSet)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.driver = updated
@@ -387,7 +395,9 @@ struct BatteryPopoverView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     diagRow("Kext 协议", String(format: "0x%04X", vm.driver.protocolVersion))
                     diagRow("ACPI WMID", vm.driver.wmidFound ? "已检测到 (WMBE)" : "未找到")
-                    diagRow("健康模式支持", vm.driver.supported ? "是" : "不支持 / 未读取")
+                    diagRow("健康模式支持", vm.driver.supported
+                             ? "是"
+                             : "能力位=0（本机实测可写，已启用强制通道）")
                     diagRow("Health Mode (80%)", vm.driver.enabled ? "开启" : "关闭")
                     diagRow("Calibration Mode", vm.driver.calibrationEnabled ? "开启" : "关闭")
                     diagRow("Raw BEGB (0x14)", vm.driver.rawStatusHex)
